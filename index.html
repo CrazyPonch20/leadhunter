@@ -45,6 +45,16 @@
           </form>
           <button id="forgotBtn" class="text-button" type="button">Забыли пароль?</button>
           <div class="auth-switch"><span id="switchText">Нет аккаунта?</span> <button id="switchAuth" class="text-button" type="button">Зарегистрироваться</button></div>
+          <section id="resetPanel" class="reset-panel hidden" aria-live="polite">
+            <h3>Новый пароль</h3>
+            <p class="muted">Придумай пароль длиной не менее 8 символов.</p>
+            <form id="resetForm">
+              <label>Новый пароль<input id="newPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+              <label>Повтори пароль<input id="confirmPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+              <button id="savePasswordBtn" class="button button-primary full" type="submit">Сохранить пароль</button>
+            </form>
+            <p id="resetMessage" class="message" role="status" aria-live="polite"></p>
+          </section>
           <p id="authMessage" class="message" role="status" aria-live="polite"></p>
         </div>
       </section>

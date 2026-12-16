@@ -33,3 +33,19 @@ create policy "Users can insert own leads" on public.leads for insert to authent
 create policy "Users can update own leads" on public.leads for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 create policy "Users can delete own leads" on public.leads for delete to authenticated using ((select auth.uid()) = user_id);
 grant select, insert, update, delete on public.leads to authenticated;
+
+-- Keep updated_at accurate on every edit. Safe to re-run.
+create or replace function public.leadhunter_set_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+drop trigger if exists leads_set_updated_at on public.leads;
+create trigger leads_set_updated_at before update on public.leads
+for each row execute function public.leadhunter_set_updated_at();
+
+-- Restrict table access to signed-in users; row ownership is enforced by RLS above.
+revoke all on public.leads from anon;
+grant select, insert, update, delete on public.leads to authenticated;

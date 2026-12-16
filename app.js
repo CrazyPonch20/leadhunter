@@ -63,15 +63,22 @@
     render();
   }
 
-  function safeUrl(value) {
+  function safeUrl(value, kind = '') {
     if (!value) return '';
-    const raw = value.trim();
+    const raw = String(value).trim();
+    if (!raw) return '';
     if (/^(https?:\/\/|mailto:|tel:)/i.test(raw)) return raw;
-    if (/^[\w.-]+\.[a-z]{2,}/i.test(raw)) return `https://${raw}`;
+    if (kind === 'telegram') return `https://t.me/${encodeURIComponent(raw.replace(/^@/, '').replace(/^t\.me\//i, ''))}`;
+    if (kind === 'vk' && /^@?[\w.-]+$/.test(raw)) return `https://vk.com/${raw.replace(/^@/, '')}`;
+    if (kind === 'whatsapp') {
+      const digits = raw.replace(/\D/g, '');
+      return digits.length >= 10 ? `https://wa.me/${digits}` : '';
+    }
+    if (/^[\w.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(raw)) return `https://${raw}`;
     return '';
   }
-  function link(label, value) {
-    const url = safeUrl(value);
+  function link(label, value, kind = '') {
+    const url = safeUrl(value, kind);
     return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : '';
   }
   function escapeHtml(value) {
@@ -94,8 +101,8 @@
     $('leadList').innerHTML = filtered.map(lead => {
       const contacts = [
         lead.phone ? `<a href="tel:${escapeHtml(lead.phone)}">Телефон</a>` : '',
-        link('Сайт', lead.website), link('Telegram', lead.telegram),
-        link('VK', lead.vk), link('WhatsApp', lead.whatsapp), link('Источник', lead.source_url)
+        link('Сайт', lead.website), link('Telegram', lead.telegram, 'telegram'),
+        link('VK', lead.vk, 'vk'), link('WhatsApp', lead.whatsapp, 'whatsapp'), link('Источник', lead.source_url)
       ].filter(Boolean).join('');
       return `<article class="lead-card" data-id="${escapeHtml(lead.id)}">
         <div class="lead-main">
@@ -223,19 +230,54 @@
   async function forgotPassword() {
     const email = $('authEmail').value.trim();
     if (!email) return message($('authMessage'), 'Сначала введи свой email в поле выше.', 'error');
+    $('forgotBtn').disabled = true;
     try {
       const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
       if (error) throw error;
-      message($('authMessage'), 'Если адрес зарегистрирован, письмо для сброса пароля отправлено.', 'success');
+      message($('authMessage'), 'Письмо отправлено. Открой его на этом устройстве и нажми ссылку восстановления. Здесь появится форма нового пароля.', 'success');
     } catch (error) {
-      message($('authMessage'), error.message, 'error');
-    }
+      message($('authMessage'), error.message || 'Не удалось отправить письмо.', 'error');
+    } finally { $('forgotBtn').disabled = false; }
+  }
+
+  async function updatePassword(event) {
+    event.preventDefault();
+    const password = $('newPassword').value;
+    const confirmPassword = $('confirmPassword').value;
+    if (password.length < 8) return message($('resetMessage'), 'Пароль должен содержать минимум 8 символов.', 'error');
+    if (password !== confirmPassword) return message($('resetMessage'), 'Пароли не совпадают.', 'error');
+    $('savePasswordBtn').disabled = true;
+    message($('resetMessage'), 'Сохраняю новый пароль…');
+    try {
+      const { error } = await client.auth.updateUser({ password });
+      if (error) throw error;
+      $('resetForm').reset();
+      history.replaceState(null, '', location.pathname);
+      $('resetPanel').classList.add('hidden');
+      message($('authMessage'), 'Пароль успешно изменён. Теперь можешь пользоваться LeadHunter.', 'success');
+      // Supabase leaves the user authenticated after password recovery; load the workspace.
+      const { data } = await client.auth.getUser();
+      if (data.user) { currentUser = data.user; await startWorkspace(); }
+    } catch (error) {
+      message($('resetMessage'), error.message || 'Не удалось изменить пароль.', 'error');
+    } finally { $('savePasswordBtn').disabled = false; }
+  }
+
+  function showPasswordRecovery() {
+    $('resetPanel').classList.remove('hidden');
+    $('authTitle').textContent = 'Восстановление пароля';
+    $('authSubtitle').textContent = 'Ссылка подтверждена. Задай новый пароль для аккаунта.';
+    $('authForm').classList.add('hidden');
+    $('forgotBtn').classList.add('hidden');
+    $('switchText').parentElement.classList.add('hidden');
+    message($('authMessage'), '');
+    showAuth();
   }
 
   function exportCsv() {
     const headers = ['Название','Категория','Источник','Адрес','Телефон','Сайт','Telegram','VK','WhatsApp','Другой контакт','Перспективность','Статус','Причина','Следующий контакт','Ссылка на источник','Заметки'];
     const keys = ['name','category','source_type','address','phone','website','telegram','vk','whatsapp','other_contact','score','status','reason','followup','source_url','notes'];
-    const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const quote = value => { let text = String(value ?? ''); if (/^[\s\u0000-\u001f]*[=+@\-]/.test(text)) text = "'" + text; return `"${text.replace(/"/g, '""')}"`; };
     const csv = '\uFEFF' + [headers, ...leads.map(lead => keys.map(key => lead[key] ?? ''))].map(row => row.map(quote).join(';')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -246,6 +288,7 @@
 
   function bindEvents() {
     $('authForm').addEventListener('submit', submitAuth);
+    $('resetForm').addEventListener('submit', updatePassword);
     $('switchAuth').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'signup' : 'login'));
     $('forgotBtn').addEventListener('click', forgotPassword);
     $('logoutBtn').addEventListener('click', logout);
@@ -289,15 +332,19 @@
       message($('authMessage'), error.message, 'error');
       return;
     }
-    if (data.session) {
+    const isRecovery = /type=recovery/.test(location.hash) || new URLSearchParams(location.search).has('code');
+    if (data.session && !isRecovery) {
       currentUser = data.session.user;
       await startWorkspace();
     }
     client.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
+      if (event === 'PASSWORD_RECOVERY') {
+        showPasswordRecovery();
+      } else if (event === 'SIGNED_OUT') {
         currentUser = null; leads = []; showAuth(); render();
       }
     });
+    if (isRecovery) showPasswordRecovery();
   }
 
   document.addEventListener('DOMContentLoaded', init);
